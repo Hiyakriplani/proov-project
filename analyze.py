@@ -1,24 +1,30 @@
 # analyze.py
-# Make KM-Waechter smarter. The 80% rule only warns you once a car is nearly worn. Here you find
-# which cars are most likely to break down SOON, from their history, and rank them by risk, so the
-# fleet team fixes the risky ones first.
+# Summary: distance since the last service (effect +1.06), average km per day (+0.63) and load
+# factor (+0.53) separate cars that broke down from the rest; total mileage (+0.01) and age (0.00) do not.
+# So the risk score (0-100) is built from those three columns only, and it ranks cars the 80% rule has not flagged yet.
 #
-# fleet_history.csv has one row per car (120 of them) and a "broke_down" column (1 = it later
-# broke down).
-#
-# TODO(you), with IBM Bob and pandas:
-#   1. Load fleet_history.csv.
-#   2. Find which columns actually separate the cars that broke down from those that did not.
-#      Do not assume. Compare the two groups column by column and let the numbers answer.
-#      (Total mileage and age look like the obvious answers. Check whether they really are.)
-#   3. Build a simple risk score from 0 to 100 for each car, from the columns that DO separate.
-#      No heavy machine learning needed.
-#   4. Print the cars ranked by risk, highest first.
-#   5. Write a two-line summary at the top of this file: which factors matter most, and why.
+# Run:  python analyze.py      (prints every car, riskiest first)
+# Uses the same engine as the web page (radar.py), so the two always agree.
 
-import pandas as pd
+import radar
 
-df = pd.read_csv("fleet_history.csv")
-print(df.head())
+history = radar.load_history()
+model = radar.build_model(history)
+ranked = radar.rank_cars(history, model)
 
-# your analysis here
+print("Which columns separate the cars that broke down from the rest?")
+for column, effect in model["effects"].items():
+    if column in model["features"]:
+        verdict = f"used, weight {model['features'][column]['weight']:.0%}"
+    else:
+        verdict = "ignored (no signal)"
+    print(f"  {column:<17} {effect:+.2f}  {verdict}")
+
+print(f"\n{'rank':<6}{'car':<10}{'risk':>6}{'wear%':>8}  {'80% rule':<10}{'later broke down'}")
+for place, car in enumerate(ranked, start=1):
+    rule = "flags it" if car["rule_flags"] else "fine"
+    print(f"{place:<6}{car['id']:<10}{car['risk']:>6}{car['wear']:>8}  {rule:<10}{'yes' if car['broke_down'] else 'no'}")
+
+hit, base = radar.top_fifth_hit_rate(ranked)
+print(f"\nThe riskiest 20% of cars: {hit:.0%} broke down, versus {base:.0%} across the whole fleet.")
+print(f"High-risk cars the 80% rule has not flagged yet: {sum(c['missed_by_rule'] for c in ranked)}")
