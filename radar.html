@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Breakdown Radar - KM-Waechter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1720; --card:#18232f; --line:#27384a; --text:#e8eef5; --mute:#8ea3b8;
+          --ok:#3ecf8e; --warn:#f5a524; --bad:#ef4f5b; --accent:#4cc2ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:28px 32px 8px; }
+  h1 { margin:0; font-size:28px; }
+  h1 span { color:var(--accent); }
+  .sub { color:var(--mute); margin-top:4px; }
+  main { padding:16px 32px 48px; max-width:1200px; margin:0 auto; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin:16px 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .card .big { font-size:34px; font-weight:700; }
+  .card .lbl { color:var(--mute); font-size:13px; }
+  h2 { font-size:18px; margin:28px 0 8px; }
+  .bars .row { display:grid; grid-template-columns:150px 1fr 150px; gap:10px; align-items:center; margin:6px 0; }
+  .track { background:#0b121a; border-radius:6px; height:14px; overflow:hidden; }
+  .fill { height:100%; border-radius:6px; }
+  .tag { color:var(--mute); font-size:13px; }
+  .tools { display:flex; gap:14px; align-items:center; margin:8px 0; color:var(--mute); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border-radius:12px; overflow:hidden; }
+  th, td { padding:8px 10px; text-align:left; border-bottom:1px solid var(--line); font-size:14px; }
+  th { color:var(--mute); font-weight:600; cursor:pointer; user-select:none; }
+  tr.missed td { background:rgba(239,79,91,.10); }
+  .pill { padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; }
+  .pill.flag { background:rgba(245,165,36,.18); color:var(--warn); }
+  .pill.fine { background:rgba(62,207,142,.15); color:var(--ok); }
+  .pill.miss { background:rgba(239,79,91,.2); color:var(--bad); }
+  .mini { display:inline-block; width:90px; height:8px; background:#0b121a; border-radius:4px; vertical-align:middle; margin-right:6px; }
+  .mini i { display:block; height:100%; border-radius:4px; }
+  form { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:14px; }
+  label { color:var(--mute); font-size:13px; display:block; }
+  input[type=range] { width:100%; }
+  .result { margin-top:12px; font-size:18px; }
+  .note { color:var(--mute); font-size:13px; margin-top:24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Breakdown <span>Radar</span></h1>
+  <div class="sub">KM-Waechter's 80% rule tells you a car is worn. The radar tells you which cars will break first.</div>
+</header>
+<main>
+  <div class="cards" id="cards"></div>
+
+  <h2>What the data says</h2>
+  <div class="sub">Do broken-down cars differ from the rest? Bars show how far apart the two groups are.</div>
+  <div class="bars" id="bars"></div>
+
+  <h2>Try a car</h2>
+  <div class="card">
+    <form id="whatif">
+      <div><label>Km since last service: <b id="v_km">9000</b></label><input type="range" id="km" min="0" max="17000" step="500" value="9000"></div>
+      <div><label>Average km per day: <b id="v_day">130</b></label><input type="range" id="day" min="40" max="250" step="5" value="130"></div>
+      <div><label>Load factor: <b id="v_load">0.50</b></label><input type="range" id="load" min="0.25" max="1" step="0.01" value="0.5"></div>
+    </form>
+    <div class="result" id="result"></div>
+  </div>
+
+  <h2>Cars ranked by breakdown risk</h2>
+  <div class="tools">
+    <label><input type="checkbox" id="onlyMissed"> Only cars the 80% rule has not flagged yet but the radar rates high risk</label>
+    <span id="count"></span>
+  </div>
+  <table>
+    <thead><tr>
+      <th data-k="id">Car</th><th data-k="risk">Risk (0-100)</th><th data-k="wear">Wear</th>
+      <th data-k="rule_flags">80% rule</th><th data-k="km_since_service">Km since service</th>
+      <th data-k="avg_daily_km">Km/day</th><th data-k="load_factor">Load</th><th data-k="broke_down">Later broke down</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="note">The score is learned from the 120 labelled cars in fleet_history.csv and shown on the same cars,
+  so treat the hit rate as a demo of the idea, not a forecast. Next step: test it on cars it has never seen.</div>
+</main>
+
+<script>
+let data, sortKey = "risk", sortDir = -1;
+const $ = id => document.getElementById(id);
+const colour = v => v >= 60 ? "var(--bad)" : v >= 35 ? "var(--warn)" : "var(--ok)";
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const mini = (pct, col) => { const s = el("span", "", "mini"); const i = el("i"); i.style.width = Math.min(pct, 100) + "%"; i.style.background = col; s.appendChild(i); return s; };
+
+function card(big, label) { const c = el("div", "", "card"); c.append(el("div", big, "big"), el("div", label, "lbl")); return c; }
+
+function drawCards() {
+  const pct = x => Math.round(x * 100) + "%";
+  $("cards").replaceChildren(
+    card(pct(data.top_fifth_hit), "of the riskiest 20% of cars broke down (whole fleet: " + pct(data.base_rate) + ")"),
+    card(String(data.missed), "high-risk cars the " + data.rule.warn_at_percent + "% rule has not flagged yet"),
+    card(data.rule.flagged_broke + " of " + data.rule.flagged, "cars the " + data.rule.warn_at_percent + "% rule flagged later broke down"),
+    card(data.cars.length + " cars", "analysed, every verdict from km_wachter.py")
+  );
+}
+
+function drawBars() {
+  const rows = Object.entries(data.effects).map(([name, d]) => {
+    const row = el("div", "", "row"), track = el("div", "", "track"), fill = el("div", "", "fill");
+    const used = name in data.used;
+    fill.style.width = Math.min(Math.abs(d) / 1.2 * 100, 100) + "%";
+    fill.style.background = used ? "var(--accent)" : "#4a5b6c";
+    track.appendChild(fill);
+    row.append(el("div", name), track,
+      el("div", (d >= 0 ? "+" : "") + d.toFixed(2) + (used ? "  used (" + Math.round(data.used[name] * 100) + "%)" : "  no signal, ignored"), "tag"));
+    return row;
+  });
+  $("bars").replaceChildren(...rows);
+}
+
+function drawTable() {
+  let cars = data.cars.slice();
+  if ($("onlyMissed").checked) cars = cars.filter(c => c.missed_by_rule);
+  cars.sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * sortDir);
+  $("count").textContent = cars.length + " cars shown";
+  $("rows").replaceChildren(...cars.map(c => {
+    const tr = el("tr"); if (c.missed_by_rule) tr.className = "missed";
+    const riskCell = el("td"); riskCell.append(mini(c.risk, colour(c.risk)), el("b", c.risk.toFixed(1)));
+    const wearCell = el("td"); wearCell.append(mini(c.wear, colour(c.wear)), document.createTextNode(c.wear.toFixed(0) + "%"));
+    const rule = el("td"); rule.append(c.rule_flags ? el("span", "flags it", "pill flag") : c.missed_by_rule ? el("span", "missed it", "pill miss") : el("span", "says fine", "pill fine"));
+    tr.append(el("td", c.id), riskCell, wearCell, rule, el("td", c.km_since_service.toLocaleString()),
+      el("td", String(c.avg_daily_km)), el("td", c.load_factor.toFixed(2)), el("td", c.broke_down ? "yes" : "no"));
+    return tr;
+  }));
+}
+
+async function tryCar() {
+  $("v_km").textContent = Number($("km").value).toLocaleString();
+  $("v_day").textContent = $("day").value; $("v_load").textContent = Number($("load").value).toFixed(2);
+  const q = new URLSearchParams({ km_since_service: $("km").value, avg_daily_km: $("day").value, load_factor: $("load").value });
+  const r = await (await fetch("/api/whatif?" + q)).json();
+  const alert = r.risk >= data.risk_alert;
+  const verdict = r.rule_flags ? "the 80% rule flags it" : alert ? "the 80% rule says fine, the radar says SERVICE NOW" : "both say fine";
+  $("result").replaceChildren(el("b", "Risk " + r.risk.toFixed(1)), document.createTextNode("  |  wear " + r.wear.toFixed(0) + "%  |  " + verdict));
+  $("result").style.color = alert && !r.rule_flags ? "var(--bad)" : "var(--text)";
+}
+
+document.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+  const k = th.dataset.k; sortDir = k === sortKey ? -sortDir : -1; sortKey = k; drawTable();
+}));
+$("onlyMissed").addEventListener("change", drawTable);
+["km", "day", "load"].forEach(id => $(id).addEventListener("input", tryCar));
+
+fetch("/api/radar").then(r => r.json()).then(d => { data = d; drawCards(); drawBars(); drawTable(); tryCar(); });
+</script>
+</body>
+</html>
