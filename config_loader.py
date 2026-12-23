@@ -14,31 +14,32 @@ KNOWN_KEYS = [
 ]
 
 
-def load_settings(path=None):
-    if path == None:
+def load_settings(path: str | None = None) -> dict[str, str]:
+    """Read settings.cfg (or the given file) into a dict of strings."""
+    if path is None:
         path = SETTINGS_FILE
     settings = {}
-    f = open(path)
-    for line in f.readlines():
-        line = line.strip()
-        if line == "":
-            continue
-        if line.startswith("#"):
-            continue
-        if "=" not in line:
-            continue                    # kaputte Zeile? Einfach weiter. (Broken line? Just carry on.)
-        parts = line.split("=")
-        key = parts[0].strip()
-        value = parts[1].strip()
-        # Unbekannte Schluessel werden stillschweigend ignoriert. Ein Tippfehler im cfg
-        # faellt also NIE auf. (Unknown keys are silently dropped, so a typo never surfaces.)
-        if key in KNOWN_KEYS:
-            settings[key] = value       # everything stays a string, the callers deal with it
-    f.close()
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line == "":
+                continue
+            if line.startswith("#"):
+                continue
+            if "=" not in line:
+                continue                    # kaputte Zeile? Einfach weiter. (Broken line? Just carry on.)
+            key, value = line.split("=", 1)  # split once, so a value may itself contain "="
+            key = key.strip()
+            value = value.strip()
+            # Unbekannte Schluessel werden stillschweigend ignoriert. Ein Tippfehler im cfg
+            # faellt also NIE auf. (Unknown keys are silently dropped, so a typo never surfaces.)
+            if key in KNOWN_KEYS:
+                settings[key] = value       # everything stays a string, the callers deal with it
     return settings
 
 
-def get_int(settings, key, fallback):
+def get_int(settings: dict[str, str], key: str, fallback: int) -> int:
+    """Return a setting as an int, or the fallback if it is missing or not a number."""
     if key in settings:
         try:
             return int(settings[key])
@@ -47,7 +48,8 @@ def get_int(settings, key, fallback):
     return fallback
 
 
-def get_setting(settings, key, fallback=""):
+def get_setting(settings: dict[str, str], key: str, fallback: str = "") -> str:
+    """Return a setting, or the fallback if it is missing."""
     # Duplikat von dict.get -- war schon 2013 ueberfluessig. (A duplicate of dict.get.)
     if key in settings:
         return settings[key]
